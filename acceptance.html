@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>進貨／品管驗收｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<!--
+=====================================================================
+  進貨／品管驗收（acceptance.html）
+  ---------------------------------------------------------------
+  集合名稱：acceptances｜文件編號：驗收單號（例如 ACC-20261208-001）
+  連動集合：products（驗收通過「合格數量」自動加回現有庫存 stock）
+  欄位：code 驗收單號、date 驗收日期、poNo 採購／工單號、vendor 供應商/來源、
+        productCode 料號、productName 品名、receivedQty 到貨數量、
+        passedQty 合格數量、rejectedQty 不良數量、result 判定結果（passed/partial/rejected）、
+        stockUpdated 是否已入庫、inspector 驗收人員、note 備註
+  權限：admin、warehouse、production 可以進來；只有 admin 可以刪除
+=====================================================================
+-->
+<style>
+  .sum { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .sum button { margin: 0; text-align: left; background: var(--card); color: var(--dark); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .sum button b { display: block; font-size: 24px; color: var(--teal); }
+  .sum button.on { border: 2px solid var(--teal); background: var(--mint); }
+  .inline { display: flex; gap: 8px; align-items: flex-end; }
+  .inline input { flex: 1; }
+  .inline button { margin: 0; white-space: nowrap; }
+  td.num, th.num { text-align: right; }
+  tr.warn td { background: var(--warnbg); }
+  .tag { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--mint); color: var(--teal); display: inline-block; }
+  .tag.partial { background: #FEF3C7; color: #92400E; }
+  .tag.off { background: #FEE2E2; color: #991B1B; }
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+  .tools > div { min-width: 170px; }
+  .tools label.check { display: flex; gap: 6px; align-items: center; font-weight: 400; margin: 0 0 8px; }
+  .tools label.check input { width: auto; }
+  .muted { color: #5B6475; font-size: 14px; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+
+  <!-- ===== 驗收統計卡片（點一下可篩選） ===== -->
+  <div id="summary" class="sum"></div>
+
+  <!-- ===== 新增驗收單表單 ===== -->
+  <section class="card">
+    <h2 id="formTitle">新增驗收單</h2>
+    <div class="row">
+      <div>
+        <label for="fCode">驗收單號 *</label>
+        <div class="inline">
+          <input id="fCode" placeholder="例如 ACC-20261208-001">
+          <button id="btnAutoCode" class="secondary" type="button">自動編號</button>
+        </div>
+      </div>
+      <div><label for="fDate">驗收日期 *</label><input id="fDate" type="date"></div>
+      <div><label for="fPoNo">採購單／工單號</label><input id="fPoNo" placeholder="例如 PO-202612-015"></div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="fProduct">驗收產品（料號／品名）*</label>
+        <select id="fProduct"></select>
+      </div>
+      <div><label for="fVendor">供應商／製造單位</label><input id="fVendor" placeholder="例如 台中精密鍛造廠"></div>
+    </div>
+    <div class="row">
+      <div><label for="fReceived">到貨數量 *</label><input id="fReceived" type="number" min="1" step="1" value="0"></div>
+      <div><label for="fPassed">合格數量 *</label><input id="fPassed" type="number" min="0" step="1" value="0"></div>
+      <div><label for="fRejected">不良數量（自動計算）</label><input id="fRejected" type="number" min="0" step="1" value="0" readonly></div>
+      <div>
+        <label for="fResult">驗收判定</label>
+        <select id="fResult">
+          <option value="passed">允收（全數合格）</option>
+          <option value="partial">部分允收（含不良退貨）</option>
+          <option value="rejected">全數退貨（不合格）</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="fAutoStock">入庫連動</label>
+        <select id="fAutoStock">
+          <option value="yes">驗收儲存後，自動將「合格數量」加入產品庫存</option>
+          <option value="no">僅記錄驗收單，不更動產品庫存</option>
+        </select>
+      </div>
+      <div><label for="fNote">異常原因／備註</label><input id="fNote" placeholder="例如 表面陽極處理色差 2 件退回"></div>
+    </div>
+    <p id="inspectSummary" class="muted">良率：— ｜ 目前產品庫存：—</p>
+    <button id="btnSave">儲存驗收單</button>
+    <button id="btnReset" class="secondary" type="button">清空重填</button>
+    <div id="formMsg" class="msg"></div>
+  </section>
+
+  <!-- ===== 驗收紀錄清單 ===== -->
+  <section class="card">
+    <h2>驗收紀錄清單</h2>
+    <div class="tools">
+      <div>
+        <label for="qResult">判定結果</label>
+        <select id="qResult">
+          <option value="">全部</option>
+          <option value="passed">允收</option>
+          <option value="partial">部分允收</option>
+          <option value="rejected">全數退貨</option>
+        </select>
+      </div>
+      <div style="flex:1"><label for="qText">搜尋（驗收單號、採購單號、料號、品名、供應商）</label><input id="qText" placeholder="輸入關鍵字"></div>
+      <div><label class="check"><input type="checkbox" id="qHasReject">只看有不良品紀錄</label></div>
+      <div><button id="btnCsv" class="secondary" type="button">匯出 CSV</button></div>
+    </div>
+    <p id="count" class="muted"></p>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>驗收單號</th><th>驗收日期</th><th>採購／工單號</th><th>料號</th><th>品名</th><th>供應商</th>
+        <th class="num">到貨</th><th class="num">合格</th><th class="num">不良</th><th class="num">良率</th>
+        <th>判定結果</th><th>入庫狀態</th><th>驗收人員</th><th></th>
+      </tr></thead>
+      <tbody id="list"></tbody>
+    </table></div>
+    <div id="listMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, setData, listData, getData, updateData, deleteData,
+  showMsg, esc, errorText, hasRole, currentProfile
+} from "./common.js";
+
+// 1. 頁面守門員：管理者、倉管、生管可以進來
+await requirePage({ roles: ["admin", "warehouse", "production"] });
+
+const RESULT_TEXT = {
+  passed: "允收",
+  partial: "部分允收",
+  rejected: "全數退貨"
+};
+
+let products = [];      // 產品主檔清單
+let acceptances = [];   // 驗收紀錄清單
+const $ = id => document.getElementById(id);
+const num = id => Number($(id).value || 0);
+
+// 預設今天日期
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+$("fDate").value = todayStr();
+
+// ---------------------------------------------------------------
+// 2. 載入產品下拉選單與自動編號
+// ---------------------------------------------------------------
+async function loadProducts() {
+  products = await listData("products", "code");
+  if (products.length === 0) {
+    $("fProduct").innerHTML = '<option value="">（尚無產品主檔資料，請先建立產品）</option>';
+  } else {
+    $("fProduct").innerHTML = products.map(p =>
+      `<option value="${esc(p.code)}">${esc(p.code)}｜${esc(p.name)}（現有庫存：${Number(p.stock || 0)} ${esc(p.unit || "個")}）</option>`
+    ).join("");
+  }
+  updateCalc();
+}
+
+function nextCode() {
+  const datePart = ($("fDate").value || todayStr()).replace(/-/g, "");
+  const prefix = `ACC-${datePart}-`;
+  const max = acceptances
+    .filter(a => String(a.code).startsWith(prefix))
+    .map(a => parseInt(String(a.code).slice(prefix.length), 10) || 0)
+    .reduce((a, b) => Math.max(a, b), 0);
+  return prefix + String(max + 1).padStart(3, "0");
+}
+$("btnAutoCode").onclick = () => { $("fCode").value = nextCode(); };
+
+// ---------------------------------------------------------------
+// 3. 即時計算不良數、良率與自動判定
+// ---------------------------------------------------------------
+function updateCalc() {
+  const received = num("fReceived");
+  let passed = num("fPassed");
+  if (passed > received && received > 0) {
+    passed = received;
+    $("fPassed").value = passed;
+  }
+  const rejected = Math.max(0, received - passed);
+  $("fRejected").value = rejected;
+
+  // 自動建議判定結果
+  if (received > 0) {
+    if (passed === received) $("fResult").value = "passed";
+    else if (passed === 0) $("fResult").value = "rejected";
+    else $("fResult").value = "partial";
+  }
+
+  const prod = products.find(p => p.code === $("fProduct").value);
+  const stockInfo = prod ? `${Number(prod.stock || 0).toLocaleString()} ${prod.unit || "個"}` : "—";
+  const rate = received > 0 ? `${((passed / received) * 100).toFixed(1)}%` : "—";
+  $("inspectSummary").textContent = `良率：${rate}（不良 ${rejected} 件） ｜ 目前產品庫存：${stockInfo}`;
+}
+
+["fReceived", "fPassed", "fProduct"].forEach(id => $(id).oninput = updateCalc);
+$("fProduct").onchange = updateCalc;
+
+// ---------------------------------------------------------------
+// 4. 清空與儲存驗收單
+// ---------------------------------------------------------------
+function resetForm() {
+  $("fCode").value = "";
+  $("fDate").value = todayStr();
+  $("fPoNo").value = "";
+  $("fVendor").value = "";
+  $("fReceived").value = 0;
+  $("fPassed").value = 0;
+  $("fRejected").value = 0;
+  $("fResult").value = "passed";
+  $("fAutoStock").value = "yes";
+  $("fNote").value = "";
+  updateCalc();
+}
+$("btnReset").onclick = () => { resetForm(); $("formMsg").className = "msg"; };
+
+$("btnSave").onclick = async () => {
+  const code = $("fCode").value.trim().toUpperCase();
+  const date = $("fDate").value;
+  const productCode = $("fProduct").value;
+  const prod = products.find(p => p.code === productCode);
+  const receivedQty = num("fReceived");
+  const passedQty = num("fPassed");
+  const rejectedQty = Math.max(0, receivedQty - passedQty);
+  const result = $("fResult").value;
+  const doStock = $("fAutoStock").value === "yes" && passedQty > 0;
+
+  // 基本防呆檢核
+  if (!code || !date || !productCode || !prod) {
+    return showMsg("formMsg", "驗收單號、驗收日期與驗收產品為必填", "err");
+  }
+  if (!/^[A-Z0-9-]+$/.test(code)) {
+    return showMsg("formMsg", "驗收單號只能包含英文大寫、數字與「-」", "err");
+  }
+  if (receivedQty <= 0) {
+    return showMsg("formMsg", "到貨數量必須大於 0", "err");
+  }
+  if (passedQty < 0 || passedQty > receivedQty) {
+    return showMsg("formMsg", "合格數量不可小於 0 或大於到貨數量", "err");
+  }
+  if (rejectedQty > 0 && !$("fNote").value.trim()) {
+    if (!confirm("本批有不良品但尚未填寫備註，確定要直接儲存嗎？")) return;
+  }
+
+  try {
+    // 檢查驗收單號是否已存在，避免重複入庫
+    if (await getData("acceptances", code)) {
+      return showMsg("formMsg", `驗收單號 ${code} 已存在，請重新編號避免重複入庫`, "err");
+    }
+
+    const record = {
+      code,
+      date,
+      poNo: $("fPoNo").value.trim().toUpperCase(),
+      vendor: $("fVendor").value.trim(),
+      productCode: prod.code,
+      productName: prod.name,
+      unit: prod.unit || "個",
+      receivedQty,
+      passedQty,
+      rejectedQty,
+      result,
+      stockUpdated: doStock,
+      inspector: currentProfile.name || currentProfile.email,
+      note: $("fNote").value.trim()
+    };
+
+    await setData("acceptances", code, record);
+
+    // 若選擇自動入庫且有合格品，同步更新產品主檔現有庫存
+    if (doStock) {
+      const latestProd = await getData("products", prod.code);
+      const currentStock = Number((latestProd && latestProd.stock) ?? prod.stock ?? 0);
+      await updateData("products", prod.code, { stock: currentStock + passedQty });
+    }
+
+    showMsg(
+      "formMsg",
+      `已儲存驗收單 ${code}（合格 ${passedQty} ${record.unit}${doStock ? "，已自動入庫" : ""}）`,
+      "ok"
+    );
+    await loadProducts();
+    resetForm();
+    await loadAcceptances();
+  } catch (err) {
+    showMsg("formMsg", errorText(err), "err");
+  }
+};
+
+// ---------------------------------------------------------------
+// 5. 讀取、統計卡片、複合篩選與清單渲染
+// ---------------------------------------------------------------
+async function loadAcceptances() {
+  try {
+    acceptances = await listData("acceptances", "date");
+    acceptances.reverse(); // 最新驗收日期排在最前面
+    render();
+  } catch (err) {
+    showMsg("listMsg", errorText(err), "err");
+  }
+}
+
+function filtered() {
+  const res = $("qResult").value;
+  const text = $("qText").value.trim().toLowerCase();
+  const hasReject = $("qHasReject").checked;
+  return acceptances.filter(a =>
+    (!res || a.result === res) &&
+    (!hasReject || Number(a.rejectedQty || 0) > 0) &&
+    (!text || [a.code, a.poNo, a.productCode, a.productName, a.vendor, a.inspector].join(" ").toLowerCase().includes(text))
+  );
+}
+
+function render() {
+  const cur = $("qResult").value;
+  const passedCount = acceptances.filter(a => a.result === "passed").length;
+  const partialCount = acceptances.filter(a => a.result === "partial").length;
+  const rejectedCount = acceptances.filter(a => a.result === "rejected").length;
+
+  $("summary").innerHTML =
+    `<button data-res="" class="${cur === "" ? "on" : ""}">全部驗收單<b>${acceptances.length}</b></button>` +
+    `<button data-res="passed" class="${cur === "passed" ? "on" : ""}">全數允收<b>${passedCount}</b></button>` +
+    `<button data-res="partial" class="${cur === "partial" ? "on" : ""}">部分允收<b style="color:#B45309">${partialCount}</b></button>` +
+    `<button data-res="rejected" class="${cur === "rejected" ? "on" : ""}">全數退貨<b style="color:var(--warn)">${rejectedCount}</b></button>`;
+
+  document.querySelectorAll("#summary [data-res]").forEach(b => {
+    b.onclick = () => {
+      $("qResult").value = b.dataset.res;
+      $("qHasReject").checked = false;
+      render();
+    };
+  });
+
+  const rows = filtered();
+  $("count").textContent = `共 ${rows.length} 筆`;
+  const canDelete = hasRole("admin");
+
+  $("list").innerHTML = rows.map(a => {
+    const rec = Number(a.receivedQty || 0);
+    const pas = Number(a.passedQty || 0);
+    const rej = Number(a.rejectedQty || 0);
+    const rate = rec > 0 ? ((pas / rec) * 100).toFixed(1) + "%" : "—";
+    const tagCls = a.result === "rejected" ? "off" : (a.result === "partial" ? "partial" : "");
+    return `<tr class="${rej > 0 ? "warn" : ""}">
+      <td>${esc(a.code)}</td>
+      <td>${esc(a.date)}</td>
+      <td>${esc(a.poNo || "—")}</td>
+      <td>${esc(a.productCode)}</td>
+      <td>${esc(a.productName)}</td>
+      <td>${esc(a.vendor || "—")}</td>
+      <td class="num">${rec.toLocaleString()}</td>
+      <td class="num">${pas.toLocaleString()}</td>
+      <td class="num">${rej.toLocaleString()}${rej > 0 ? " ⚠" : ""}</td>
+      <td class="num">${rate}</td>
+      <td><span class="tag ${tagCls}">${RESULT_TEXT[a.result] || "允收"}</span></td>
+      <td>${a.stockUpdated ? "已入庫" : "未入庫"}</td>
+      <td>${esc(a.inspector)}</td>
+      <td>${canDelete ? `<button class="small danger" data-del="${esc(a.code)}">刪除</button>` : ""}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="14">沒有符合的驗收紀錄</td></tr>';
+
+  document.querySelectorAll("[data-del]").forEach(btn => {
+    btn.onclick = async () => {
+      const code = btn.dataset.del;
+      if (!confirm(`確定要刪除驗收單 ${code}？
+注意：刪除驗收單不會自動扣回已入庫的產品庫存。`)) return;
+      try {
+        await deleteData("acceptances", code);
+        showMsg("listMsg", "已刪除驗收單 " + code, "ok");
+        await loadAcceptances();
+      } catch (err) {
+        showMsg("listMsg", errorText(err), "err");
+      }
+    };
+  });
+}
+
+["qResult", "qHasReject"].forEach(id => $(id).onchange = render);
+$("qText").oninput = render;
+
+// ---------------------------------------------------------------
+// 6. 匯出 CSV
+// ---------------------------------------------------------------
+$("btnCsv").onclick = () => {
+  const head = ["驗收單號", "驗收日期", "採購工單號", "料號", "品名", "供應商", "到貨數量", "合格數量", "不良數量", "判定結果", "入庫狀態", "驗收人員", "備註"];
+  const rows = filtered().map(a => [
+    a.code, a.date, a.poNo, a.productCode, a.productName, a.vendor,
+    a.receivedQty, a.passedQty, a.rejectedQty,
+    RESULT_TEXT[a.result] || "允收",
+    a.stockUpdated ? "已入庫" : "未入庫",
+    a.inspector, a.note
+  ]);
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `進貨品管驗收_${todayStr()}.csv`;
+  a.click();
+};
+
+await loadProducts();
+await loadAcceptances();
+</script>
+</body>
+</html>
