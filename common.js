@@ -34,6 +34,8 @@ export const PAGES = [
   { file: "order.html",    label: "接單",     roles: ["admin", "sales"] },
   { file: "bom.html", label: "BOM 清單", roles: ["admin", "production"] },
   { file: "stock.html", label: "庫存異動", roles: ["admin", "warehouse", "production"] },
+  { file: "low_stock.html",  label: "補貨看板", roles: ["admin", "warehouse", "production"] },
+  { file: "audit_logs.html", label: "操作稽核", roles: ["admin"] },
   { file: "members.html",   label: "會員管理", roles: ["admin"] },
 ];
 
