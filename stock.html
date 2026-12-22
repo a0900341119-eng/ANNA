@@ -366,6 +366,8 @@ $("btnExport").onclick = () => {
 await requirePage({ roles: ["admin", "warehouse", "production"] });
 $("mDiag").textContent = "已連線至 common.js";
 await loadDataAll();
+const qCode = new URLSearchParams(location.search).get("code");
+if (qCode && findProd(qCode)) { $("mProd").value = qCode; renderPreview(); }
 </script>
 </body>
 </html>
