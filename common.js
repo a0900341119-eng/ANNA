@@ -31,10 +31,10 @@ export const PAGES = [
   { file: "home.html",      label: "首頁",     roles: null },
   { file: "customers.html", label: "客戶主檔", roles: null },
   { file: "products.html",  label: "產品主檔", roles: ["admin", "production"] },
-  // { file: "orders.html",   label: "接單",     roles: ["admin", "sales"] },
-  { file: "acceptance.html", label: "進貨驗收", roles: ["admin", "warehouse", "production"] },
+  { file: "orders.html",    label: "接單",     roles: ["admin", "sales"] },
   { file: "members.html",   label: "會員管理", roles: ["admin"] }
 ];
+```[cite: 1]
 
 export let currentUser = null;      // Firebase 登入的使用者
 export let currentProfile = null;   // users 集合裡的資料：{ name, email, role, status }
