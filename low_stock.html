@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安全庫存補貨看板｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .kpi-card span { display: block; font-size: 13px; color: #5B6475; }
+  .kpi-card strong { display: block; font-size: 24px; color: var(--warn, #B45309); margin-top: 4px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .toolbar > div { min-width: 160px; }
+  td.num, th.num { text-align: right; }
+  tr.zero td { background: #FEF2F2; }
+  .muted { color: #5B6475; font-size: 13px; }
+  .btn-link { display: inline-block; padding: 5px 10px; border-radius: 8px; background: var(--teal); color: #fff; text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="kpi-grid">
+    <div class="kpi-card"><span>低於安全庫存料號</span><strong id="kLow">0</strong></div>
+    <div class="kpi-card"><span>已歸零缺貨</span><strong id="kZero">0</strong></div>
+    <div class="kpi-card"><span>總缺口數量</span><strong id="kGap">0</strong></div>
+    <div class="kpi-card"><span>建議補貨總量</span><strong id="kSuggest">0</strong></div>
+  </section>
+
+  <section class="card">
+    <h2>安全庫存補貨行動清單</h2>
+    <div class="toolbar">
+      <div>
+        <label for="fFactor">建議補貨倍率（對安全庫存）</label>
+        <select id="fFactor">
+          <option value="1">補至 1.0 倍安全庫存</option>
+          <option value="1.5" selected>補至 1.5 倍安全庫存</option>
+          <option value="2">補至 2.0 倍安全庫存</option>
+        </select>
+      </div>
+      <div style="flex:1;">
+        <label for="fKey">搜尋料號或品名</label>
+        <input id="fKey" placeholder="例如 DRV-001">
+      </div>
+      <div><button id="btnCsv" class="secondary" type="button">匯出 CSV</button></div>
+    </div>
+    <p id="countText" class="muted"></p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>料號</th>
+            <th>品名</th>
+            <th class="num">現有庫存</th>
+            <th class="num">安全庫存</th>
+            <th class="num">缺口</th>
+            <th class="num">建議補貨</th>
+            <th>單位</th>
+            <th>行動</th>
+          </tr>
+        </thead>
+        <tbody id="lowBody"></tbody>
+      </table>
+    </div>
+    <div id="lowMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import { requirePage, listData, showMsg, esc, errorText } from "./common.js";
+
+await requirePage({ roles: ["admin", "warehouse", "production"] });
+const $ = id => document.getElementById(id);
+
+let lowItems = [];
+
+function calcRows() {
+  const factor = Number($("fFactor").value || 1.5);
+  const key = $("fKey").value.trim().toLowerCase();
+
+  return lowItems
+    .filter(p => {
+      const hay = `${p.code || p.id} ${p.name || ""}`.toLowerCase();
+      return !key || hay.includes(key);
+    })
+    .map(p => {
+      const code = p.code || p.id;
+      const stock = Number(p.stock || 0);
+      const safety = Number(p.safety || 0);
+      const gap = Math.max(0, safety - stock);
+      const target = Math.ceil(safety * factor);
+      const suggest = Math.max(gap, target - stock);
+      return { code, name: p.name || "", stock, safety, gap, suggest, unit: p.unit || "個" };
+    });
+}
+
+function render() {
+  const rows = calcRows();
+  $("countText").textContent = `共 ${rows.length} 項需補貨`;
+  $("kLow").textContent = rows.length;
+  $("kZero").textContent = rows.filter(r => r.stock <= 0).length;
+  $("kGap").textContent = rows.reduce((s, r) => s + r.gap, 0).toLocaleString();
+  $("kSuggest").textContent = rows.reduce((s, r) => s + r.suggest, 0).toLocaleString();
+
+  $("lowBody").innerHTML = rows.map(r => `<tr class="${r.stock <= 0 ? "zero" : ""}">
+    <td>${esc(r.code)}</td>
+    <td>${esc(r.name)}</td>
+    <td class="num">${r.stock.toLocaleString()}</td>
+    <td class="num">${r.safety.toLocaleString()}</td>
+    <td class="num"><b>${r.gap.toLocaleString()}</b></td>
+    <td class="num">${r.suggest.toLocaleString()}</td>
+    <td>${esc(r.unit)}</td>
+    <td><a class="btn-link" href="stock.html?code=${encodeURIComponent(r.code)}">前往入庫</a></td>
+  </tr>`).join("") || '<tr><td colspan="8">目前沒有低於安全庫存的料號</td></tr>';
+}
+
+$("fFactor").onchange = render;
+$("fKey").oninput = render;
+
+$("btnCsv").onclick = () => {
+  const rows = calcRows();
+  const head = ["料號", "品名", "現有庫存", "安全庫存", "缺口", "建議補貨", "單位"];
+  const csv = [head, ...rows.map(r => [r.code, r.name, r.stock, r.safety, r.gap, r.suggest, r.unit])]
+    .map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `low_stock_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+try {
+  const products = await listData("products", "code");
+  lowItems = products.filter(p => Number(p.stock || 0) < Number(p.safety || 0));
+  render();
+} catch (err) {
+  showMsg("lowMsg", errorText(err), "err");
+}
+</script>
+</body>
+</html>

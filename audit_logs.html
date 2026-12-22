@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>操作稽核紀錄｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .kpi-card span { display: block; font-size: 13px; color: #5B6475; }
+  .kpi-card strong { display: block; font-size: 24px; color: var(--teal); margin-top: 4px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .toolbar > div { min-width: 160px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--mint, #ECFDF5); color: var(--teal); }
+  .tag.ord { background: #E0F2FE; color: #075985; }
+  .tag.prd { background: #FEF3C7; color: #92400E; }
+  .tag.usr { background: #EDE9FE; color: #5B21B6; }
+  .muted { color: #5B6475; font-size: 13px; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="kpi-grid">
+    <div class="kpi-card"><span>稽核總筆數</span><strong id="kTotal">0</strong></div>
+    <div class="kpi-card"><span>庫存異動</span><strong id="kStock">0</strong></div>
+    <div class="kpi-card"><span>訂單紀錄</span><strong id="kOrder">0</strong></div>
+    <div class="kpi-card"><span>產品／會員</span><strong id="kMeta">0</strong></div>
+  </section>
+
+  <section class="card">
+    <h2>異動／操作稽核總覽</h2>
+    <p class="muted">自動彙整 <code>stock_movements</code>、<code>orders</code>、<code>products</code>、<code>users</code> 的操作時間、人員與變更摘要（無需額外改動 <code>common.js</code>）。</p>
+    <div class="toolbar">
+      <div>
+        <label for="fMod">模組篩選</label>
+        <select id="fMod">
+          <option value="">全部模組</option>
+          <option value="stock">庫存異動</option>
+          <option value="orders">接單管理</option>
+          <option value="products">產品主檔</option>
+          <option value="users">會員角色</option>
+        </select>
+      </div>
+      <div style="flex:1;">
+        <label for="fKey">搜尋（人員、單號、料號、摘要）</label>
+        <input id="fKey" placeholder="輸入關鍵字">
+      </div>
+      <div>
+        <button id="btnCsv" class="secondary" type="button">匯出 CSV</button>
+      </div>
+    </div>
+    <p id="countText" class="muted"></p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>時間</th>
+            <th>模組</th>
+            <th>對象</th>
+            <th>變更摘要</th>
+            <th>操作者</th>
+          </tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+    <div id="auditMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import { requirePage, listData, showMsg, esc, errorText, fmtTime } from "./common.js";
+
+await requirePage({ roles: ["admin"] });
+const $ = id => document.getElementById(id);
+
+let logs = [];
+
+function toMs(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  const n = new Date(ts).getTime();
+  return Number.isNaN(n) ? 0 : n;
+}
+
+async function safeList(col) {
+  try { return await listData(col); }
+  catch { return []; }
+}
+
+function buildLogs(stocks, orders, products, users) {
+  const out = [];
+
+  stocks.forEach(s => {
+    const delta = Number(s.delta || 0);
+    const sign = delta > 0 ? `+${delta}` : String(delta);
+    out.push({
+      mod: "stock",
+      modLabel: "庫存異動",
+      cls: "",
+      target: `${s.productCode || s.id} ${s.productName || ""}`.trim(),
+      summary: `${s.type || "異動"} ${sign}（${s.beforeStock ?? "—"} → ${s.afterStock ?? "—"}）${s.refNo ? `｜單據 ${s.refNo}` : ""}`,
+      actor: s.createdBy || s.updatedBy || "",
+      ts: s.createdAt || s.updatedAt,
+      ms: toMs(s.createdAt || s.updatedAt)
+    });
+  });
+
+  orders.forEach(o => {
+    out.push({
+      mod: "orders",
+      modLabel: "接單管理",
+      cls: "ord",
+      target: o.code || o.id,
+      summary: `客戶 ${o.customerCode || o.customerName || "—"}｜${o.productCode || ""} × ${o.qty ?? 0}｜狀態 ${o.status || "draft"}${o.stockDeducted ? "（已扣庫存）" : ""}`,
+      actor: o.updatedBy || o.createdBy || "",
+      ts: o.updatedAt || o.createdAt,
+      ms: toMs(o.updatedAt || o.createdAt)
+    });
+  });
+
+  products.forEach(p => {
+    const pricePart = p.price !== undefined ? `單價 ${Number(p.price).toLocaleString()}` : "";
+    const stockPart = p.stock !== undefined ? `庫存 ${Number(p.stock).toLocaleString()}` : "";
+    out.push({
+      mod: "products",
+      modLabel: "產品主檔",
+      cls: "prd",
+      target: `${p.code || p.id} ${p.name || ""}`.trim(),
+      summary: [pricePart, stockPart, p.safety !== undefined ? `安全庫存 ${p.safety}` : ""].filter(Boolean).join("｜") || "主檔紀錄",
+      actor: p.updatedBy || p.createdBy || "",
+      ts: p.updatedAt || p.createdAt,
+      ms: toMs(p.updatedAt || p.createdAt)
+    });
+  });
+
+  users.forEach(u => {
+    out.push({
+      mod: "users",
+      modLabel: "會員角色",
+      cls: "usr",
+      target: u.email || u.name || u.id,
+      summary: `角色：${u.role || "user"}｜狀態：${u.status || "pending"}`,
+      actor: u.updatedBy || u.email || "",
+      ts: u.lastLogin || u.updatedAt || u.createdAt,
+      ms: toMs(u.lastLogin || u.updatedAt || u.createdAt)
+    });
+  });
+
+  return out.sort((a, b) => b.ms - a.ms);
+}
+
+function filtered() {
+  const mod = $("fMod").value;
+  const key = $("fKey").value.trim().toLowerCase();
+  return logs.filter(r => {
+    const okMod = !mod || r.mod === mod;
+    const hay = [r.modLabel, r.target, r.summary, r.actor].join(" ").toLowerCase();
+    return okMod && (!key || hay.includes(key));
+  });
+}
+
+function render() {
+  const rows = filtered();
+  $("countText").textContent = `顯示 ${rows.length} / ${logs.length} 筆`;
+  $("auditBody").innerHTML = rows.map(r => `<tr>
+    <td>${esc(fmtTime(r.ts))}</td>
+    <td><span class="tag ${r.cls}">${esc(r.modLabel)}</span></td>
+    <td>${esc(r.target)}</td>
+    <td>${esc(r.summary)}</td>
+    <td>${esc(r.actor)}</td>
+  </tr>`).join("") || '<tr><td colspan="5">沒有符合條件的稽核紀錄</td></tr>';
+}
+
+$("fMod").onchange = render;
+$("fKey").oninput = render;
+
+$("btnCsv").onclick = () => {
+  const head = ["時間", "模組", "對象", "變更摘要", "操作者"];
+  const rows = filtered().map(r => [fmtTime(r.ts), r.modLabel, r.target, r.summary, r.actor]);
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+try {
+  const [stocks, orders, products, users] = await Promise.all([
+    safeList("stock_movements"),
+    safeList("orders"),
+    safeList("products"),
+    safeList("users")
+  ]);
+  logs = buildLogs(stocks, orders, products, users);
+  $("kTotal").textContent = logs.length;
+  $("kStock").textContent = logs.filter(x => x.mod === "stock").length;
+  $("kOrder").textContent = logs.filter(x => x.mod === "orders").length;
+  $("kMeta").textContent = logs.filter(x => x.mod === "products" || x.mod === "users").length;
+  render();
+} catch (err) {
+  showMsg("auditMsg", errorText(err), "err");
+}
+</script>
+</body>
+</html>
