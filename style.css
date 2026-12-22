@@ -306,3 +306,58 @@ tbody tr:last-child td { border-bottom: 0; }
   .card { padding: 16px; }
   .grid, .menu-grid, .cards, .nav-cards { grid-template-columns: 1fr 1fr; gap: 10px; }
 }
+/* 首頁功能連結獨立分開（就算 home.html 沒寫 .grid class 也能變卡片按鈕） */
+main .card > div:last-child a,
+main .card > p + div a,
+main .card > nav a,
+main .card > ul a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 170px;
+  padding: 14px 20px;
+  margin: 0 10px 10px 0;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F4F9F7 100%);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--teal);
+  border-radius: 12px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+main .card > div:last-child a:hover,
+main .card > p + div a:hover,
+main .card > nav a:hover,
+main .card > ul a:hover {
+  transform: translateY(-2px);
+  background: var(--mint);
+  border-color: var(--teal-2);
+  box-shadow: var(--shadow-md);
+  color: var(--teal);
+}
+
+main .card > div:last-child,
+main .card > p + div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+main .card > div:last-child a,
+main .card > p + div a {
+  margin: 0;
+  flex: 1 1 210px;
+  justify-content: space-between;
+}
+
+main .card > div:last-child a::after,
+main .card > p + div a::after {
+  content: "→";
+  color: var(--teal);
+  font-weight: 700;
+}
