@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 物料清單｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .sum { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .sum .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .sum .kpi b { display: block; font-size: 24px; color: var(--teal); margin-top: 4px; }
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .tools > div { min-width: 180px; }
+  .muted { color: #5B6475; font-size: 14px; }
+  td.num, th.num { text-align: right; }
+  .tag { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--mint); color: var(--teal); }
+  .tag.pkg { background: #FEF3C7; color: #92400E; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <div class="sum">
+    <div class="kpi">已建 BOM 母件數<b id="kpiParents">0</b></div>
+    <div class="kpi">BOM 總明細筆數<b id="kpiItems">0</b></div>
+    <div class="kpi">產品主檔筆數<b id="kpiProducts">0</b></div>
+  </div>
+
+  <section class="card">
+    <h2 id="formTitle">新增／修改 BOM 明細</h2>
+    <div class="row">
+      <div>
+        <label for="bParent">母件（成品料號）*</label>
+        <select id="bParent"></select>
+      </div>
+      <div>
+        <label for="bChildCode">子件料號 *</label>
+        <input id="bChildCode" placeholder="例如 DRV-101">
+      </div>
+      <div>
+        <label for="bChildName">子件品名 *</label>
+        <input id="bChildName" placeholder="例如 52T 齒盤片">
+      </div>
+      <div>
+        <label for="bCategory">分類</label>
+        <select id="bCategory">
+          <option value="零件">零件</option>
+          <option value="半成品">半成品</option>
+          <option value="包材">包材</option>
+          <option value="五金">五金</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="bQty">單位用量 *</label>
+        <input id="bQty" type="number" min="0.01" step="0.01" value="1">
+      </div>
+      <div>
+        <label for="bUnit">單位</label>
+        <select id="bUnit">
+          <option>個</option><option>片</option><option>支</option><option>組</option>
+          <option>套</option><option>顆</option><option>條</option><option>對</option>
+        </select>
+      </div>
+      <div>
+        <label for="bLoss">損耗率（%）</label>
+        <input id="bLoss" type="number" min="0" max="100" step="0.1" value="0">
+      </div>
+      <div>
+        <label for="bLevel">階層</label>
+        <input id="bLevel" type="number" min="1" step="1" value="1">
+      </div>
+    </div>
+    <label for="bNote">備註</label>
+    <input id="bNote" placeholder="例如 CNC 切削、6061 鍛造">
+    <p id="effectivePreview" class="muted">含損耗單件需求量：1.00</p>
+    <button id="btnSave">儲存 BOM 明細</button>
+    <button id="btnCancel" class="secondary hidden" type="button">取消修改</button>
+    <div id="formMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>BOM 用量展開試算</h2>
+    <div class="tools">
+      <div>
+        <label for="calcParent">選擇母件</label>
+        <select id="calcParent"></select>
+      </div>
+      <div>
+        <label for="calcOrderQty">預計生產／訂單數量</label>
+        <input id="calcOrderQty" type="number" min="1" step="1" value="100">
+      </div>
+      <div><button id="btnCalc" type="button">試算用料</button></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>子件料號</th><th>子件品名</th><th>分類</th><th class="num">單位用量</th>
+        <th class="num">損耗率</th><th class="num">總需求量</th><th>單位</th>
+      </tr></thead>
+      <tbody id="calcList"><tr><td colspan="7">請選擇母件並點擊「試算用料」</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>BOM 物料清單明細</h2>
+    <div class="tools">
+      <div>
+        <label for="qParent">母件篩選</label>
+        <select id="qParent"></select>
+      </div>
+      <div style="flex:1">
+        <label for="qText">搜尋（母件、子件料號、品名、備註）</label>
+        <input id="qText" placeholder="輸入關鍵字">
+      </div>
+      <div><button id="btnCsv" class="secondary" type="button">匯出 CSV</button></div>
+    </div>
+    <p id="count" class="muted"></p>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>母件</th><th class="num">階層</th><th>子件料號</th><th>子件品名</th>
+        <th>分類</th><th class="num">用量</th><th>單位</th><th class="num">損耗率</th>
+        <th>備註</th><th></th>
+      </tr></thead>
+      <tbody id="list"></tbody>
+    </table></div>
+    <div id="listMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, setData, listData, deleteData,
+  showMsg, esc, errorText, hasRole
+} from "./common.js";
+
+await requirePage({ roles: ["admin", "production"] });
+
+const $ = id => document.getElementById(id);
+let products = [];
+let boms = [];
+let editingId = null;
+
+function prodCode(p) { return p.code || p.id; }
+function bomDocId(parentCode, childCode) { return `${parentCode}_${childCode}`; }
+
+function updateEffectivePreview() {
+  const qty = Number($("bQty").value || 0);
+  const loss = Number($("bLoss").value || 0);
+  const eff = qty * (1 + loss / 100);
+  $("effectivePreview").textContent = `含損耗單件需求量：${eff.toFixed(2)}`;
+}
+
+function fillParentSelects() {
+  const prodOpts = products.map(p => {
+    const code = prodCode(p);
+    return `<option value="${esc(code)}">${esc(code)}｜${esc(p.name || "")}</option>`;
+  }).join("");
+
+  $("bParent").innerHTML = '<option value="">請選擇母件</option>' + prodOpts;
+
+  const uniqueParents = [...new Set([
+    ...products.map(p => prodCode(p)),
+    ...boms.map(b => b.parentCode).filter(Boolean)
+  ])].sort();
+
+  const filterOpts = uniqueParents.map(code => {
+    const p = products.find(x => prodCode(x) === code);
+    const label = p ? `${code}｜${p.name || ""}` : code;
+    return `<option value="${esc(code)}">${esc(label)}</option>`;
+  }).join("");
+
+  const curQ = $("qParent").value;
+  $("qParent").innerHTML = '<option value="">全部母件</option>' + filterOpts;
+  if (curQ) $("qParent").value = curQ;
+
+  const curC = $("calcParent").value;
+  $("calcParent").innerHTML = '<option value="">請選擇母件</option>' + filterOpts;
+  if (curC) $("calcParent").value = curC;
+}
+
+function resetForm() {
+  editingId = null;
+  $("formTitle").textContent = "新增／修改 BOM 明細";
+  $("btnSave").textContent = "儲存 BOM 明細";
+  $("btnCancel").classList.add("hidden");
+  $("bParent").disabled = false;
+  $("bChildCode").disabled = false;
+  ["bChildCode", "bChildName", "bNote"].forEach(id => $(id).value = "");
+  $("bCategory").value = "零件";
+  $("bQty").value = 1;
+  $("bUnit").value = "個";
+  $("bLoss").value = 0;
+  $("bLevel").value = 1;
+  updateEffectivePreview();
+}
+
+function startEdit(id) {
+  const b = boms.find(x => x.id === id);
+  if (!b) return;
+  editingId = id;
+  $("formTitle").textContent = `修改 BOM：${b.parentCode} → ${b.childCode}`;
+  $("btnSave").textContent = "儲存修改";
+  $("btnCancel").classList.remove("hidden");
+  $("bParent").value = b.parentCode || "";
+  $("bParent").disabled = true;
+  $("bChildCode").value = b.childCode || "";
+  $("bChildCode").disabled = true;
+  $("bChildName").value = b.childName || "";
+  $("bCategory").value = b.category || "零件";
+  $("bQty").value = b.qty ?? 1;
+  $("bUnit").value = b.unit || "個";
+  $("bLoss").value = b.lossRate ?? 0;
+  $("bLevel").value = b.level ?? 1;
+  $("bNote").value = b.note || "";
+  updateEffectivePreview();
+  $("formMsg").className = "msg";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderKpis() {
+  const parentCount = new Set(boms.map(b => b.parentCode).filter(Boolean)).size;
+  $("kpiParents").textContent = parentCount;
+  $("kpiItems").textContent = boms.length;
+  $("kpiProducts").textContent = products.length;
+}
+
+function filteredBoms() {
+  const qp = $("qParent").value;
+  const qt = $("qText").value.trim().toLowerCase();
+  return boms.filter(b => {
+    const okP = !qp || b.parentCode === qp;
+    const hay = [b.parentCode, b.parentName, b.childCode, b.childName, b.category, b.note].join(" ").toLowerCase();
+    return okP && (!qt || hay.includes(qt));
+  });
+}
+
+function renderList() {
+  const rows = filteredBoms();
+  $("count").textContent = `共 ${rows.length} 筆`;
+  const canDelete = hasRole("admin");
+
+  $("list").innerHTML = rows.map(b => {
+    const tagCls = b.category === "包材" ? "pkg" : "";
+    return `<tr>
+      <td>${esc(b.parentCode)}${b.parentName ? ` ${esc(b.parentName)}` : ""}</td>
+      <td class="num">${Number(b.level || 1)}</td>
+      <td>${esc(b.childCode)}</td>
+      <td>${esc(b.childName)}</td>
+      <td><span class="tag ${tagCls}">${esc(b.category || "零件")}</span></td>
+      <td class="num">${Number(b.qty || 0).toLocaleString()}</td>
+      <td>${esc(b.unit || "")}</td>
+      <td class="num">${Number(b.lossRate || 0).toFixed(1)}%</td>
+      <td>${esc(b.note || "")}</td>
+      <td><div class="actions">
+        <button class="small" data-edit="${esc(b.id)}">修改</button>
+        ${canDelete ? `<button class="small danger" data-del="${esc(b.id)}">刪除</button>` : ""}
+      </div></td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="10">目前沒有 BOM 資料</td></tr>';
+
+  document.querySelectorAll("[data-edit]").forEach(btn => {
+    btn.onclick = () => startEdit(btn.dataset.edit);
+  });
+  document.querySelectorAll("[data-del]").forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.del;
+      if (!confirm(`確定要刪除 BOM 明細 ${id} 嗎？`)) return;
+      try {
+        await deleteData("boms", id);
+        showMsg("listMsg", `已刪除 ${id}`, "ok");
+        if (editingId === id) resetForm();
+        await loadAll();
+      } catch (err) {
+        showMsg("listMsg", errorText(err), "err");
+      }
+    };
+  });
+}
+
+function runCalc() {
+  const parentCode = $("calcParent").value;
+  const orderQty = Number($("calcOrderQty").value || 0);
+  if (!parentCode || orderQty <= 0) {
+    $("calcList").innerHTML = '<tr><td colspan="7">請選擇母件並輸入大於 0 的數量</td></tr>';
+    return;
+  }
+  const items = boms.filter(b => b.parentCode === parentCode);
+  if (!items.length) {
+    $("calcList").innerHTML = `<tr><td colspan="7">母件 ${esc(parentCode)} 尚未建立 BOM 明細</td></tr>`;
+    return;
+  }
+  $("calcList").innerHTML = items.map(b => {
+    const qty = Number(b.qty || 0);
+    const loss = Number(b.lossRate || 0);
+    const need = orderQty * qty * (1 + loss / 100);
+    return `<tr>
+      <td>${esc(b.childCode)}</td>
+      <td>${esc(b.childName)}</td>
+      <td>${esc(b.category || "零件")}</td>
+      <td class="num">${qty.toLocaleString()}</td>
+      <td class="num">${loss.toFixed(1)}%</td>
+      <td class="num"><b>${Math.ceil(need).toLocaleString()}</b></td>
+      <td>${esc(b.unit || "")}</td>
+    </tr>`;
+  }).join("");
+}
+
+async function loadAll() {
+  try {
+    const [pRows, bRows] = await Promise.all([
+      listData("products", "code"),
+      listData("boms", "parentCode")
+    ]);
+    products = pRows;
+    boms = bRows;
+    fillParentSelects();
+    renderKpis();
+    renderList();
+  } catch (err) {
+    showMsg("listMsg", errorText(err), "err");
+  }
+}
+
+["bQty", "bLoss"].forEach(id => $(id).oninput = updateEffectivePreview);
+$("btnCancel").onclick = () => { resetForm(); $("formMsg").className = "msg"; };
+$("btnCalc").onclick = runCalc;
+$("qParent").onchange = renderList;
+$("qText").oninput = renderList;
+
+$("btnSave").onclick = async () => {
+  const parentCode = $("bParent").value.trim().toUpperCase();
+  const childCode = $("bChildCode").value.trim().toUpperCase();
+  const childName = $("bChildName").value.trim();
+  const category = $("bCategory").value;
+  const qty = Number($("bQty").value || 0);
+  const unit = $("bUnit").value;
+  const lossRate = Number($("bLoss").value || 0);
+  const level = Number($("bLevel").value || 1);
+  const note = $("bNote").value.trim();
+
+  if (!parentCode || !childCode || !childName) {
+    return showMsg("formMsg", "母件、子件料號與子件品名為必填", "err");
+  }
+  if (!/^[A-Z0-9-]+$/.test(childCode)) {
+    return showMsg("formMsg", "子件料號只能用英文、數字與「-」", "err");
+  }
+  if (qty <= 0 || Number.isNaN(qty) || lossRate < 0 || Number.isNaN(lossRate)) {
+    return showMsg("formMsg", "用量需大於 0，損耗率不可為負數", "err");
+  }
+
+  const p = products.find(x => prodCode(x) === parentCode);
+  const docId = editingId || bomDocId(parentCode, childCode);
+
+  try {
+    await setData("boms", docId, {
+      parentCode,
+      parentName: p?.name || "",
+      childCode,
+      childName,
+      category,
+      qty,
+      unit,
+      lossRate,
+      level,
+      note
+    });
+    showMsg("formMsg", (editingId ? "已修改 " : "已儲存 ") + docId, "ok");
+    resetForm();
+    await loadAll();
+  } catch (err) {
+    showMsg("formMsg", errorText(err), "err");
+  }
+};
+
+$("btnCsv").onclick = () => {
+  const head = ["母件料號", "母件品名", "階層", "子件料號", "子件品名", "分類", "用量", "單位", "損耗率%", "備註"];
+  const rows = filteredBoms().map(b => [
+    b.parentCode, b.parentName, b.level, b.childCode, b.childName,
+    b.category, b.qty, b.unit, b.lossRate, b.note
+  ]);
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `BOM物料清單_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+updateEffectivePreview();
+await loadAll();
+</script>
+</body>
+</html>
