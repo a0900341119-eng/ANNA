@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>庫存異動中心｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .kpi-card span { display: block; font-size: 13px; color: #5B6475; }
+  .kpi-card strong { display: block; font-size: 24px; color: var(--teal); margin-top: 4px; }
+  .kpi-card.warn strong { color: var(--warn); }
+  .work-grid { display: grid; grid-template-columns: minmax(300px, 1.05fr) minmax(320px, 1.25fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .work-grid { grid-template-columns: 1fr; } }
+  .preview-box { background: var(--mint, #ECFDF5); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0 14px; font-size: 14px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .toolbar > div { min-width: 160px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge.in { background: #DCFCE7; color: #166534; }
+  .badge.out { background: #FEE2E2; color: #991B1B; }
+  .badge.adjust { background: #FEF3C7; color: #92400E; }
+  tr.low-row td { background: var(--warnbg, #FFFBEB); }
+  td.num, th.num { text-align: right; }
+  .muted { color: #5B6475; font-size: 13px; }
+  .diag { font-size: 12px; color: #5B6475; margin-top: 8px; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="kpi-grid">
+    <div class="kpi-card"><span>產品料號數</span><strong id="kProd">0</strong></div>
+    <div class="kpi-card warn"><span>低於安全庫存</span><strong id="kLow">0</strong></div>
+    <div class="kpi-card"><span>待出貨扣帳訂單</span><strong id="kShip">0</strong></div>
+    <div class="kpi-card"><span>異動紀錄數</span><strong id="kLog">0</strong></div>
+  </section>
+
+  <div class="work-grid">
+    <section class="card">
+      <h2>新增庫存異動</h2>
+      <div class="row">
+        <div>
+          <label for="mType">異動類型</label>
+          <select id="mType">
+            <option value="in">進貨入庫（+）</option>
+            <option value="out">領料／出庫（-）</option>
+            <option value="adjust">盤點調整（設為新庫存）</option>
+          </select>
+        </div>
+        <div>
+          <label for="mProd">產品料號</label>
+          <select id="mProd"></select>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label id="mQtyLabel" for="mQty">異動數量</label>
+          <input id="mQty" type="number" min="0" step="1" value="1">
+        </div>
+        <div>
+          <label for="mRef">單據編號</label>
+          <input id="mRef" placeholder="例：RCV-20261222">
+        </div>
+      </div>
+      <label for="mNote">備註說明</label>
+      <input id="mNote" placeholder="例：供應商交貨、產線領料、盤點校正">
+      <div id="mPreview" class="preview-box">庫存預覽：請先選擇產品</div>
+      <button id="mSubmit" type="button">確認執行異動</button>
+      <div id="mMsg" class="msg"></div>
+      <div id="mDiag" class="diag"></div>
+    </section>
+
+    <section class="card">
+      <h2>訂單出貨扣帳連動</h2>
+      <p class="muted">僅顯示尚未出貨扣帳的訂單；執行後會更新 <code>products.stock</code>、寫入 <code>stock_movements</code> 並標記 <code>stockDeducted: true</code>。</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>單號</th>
+              <th>產品</th>
+              <th class="num">數量</th>
+              <th class="num">現貨</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="shipBody"></tbody>
+        </table>
+      </div>
+      <div id="shipMsg" class="msg"></div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:16px;">
+    <h2>庫存異動明細</h2>
+    <div class="toolbar">
+      <div>
+        <label for="fType">類型</label>
+        <select id="fType">
+          <option value="">全部</option>
+          <option value="in">入庫</option>
+          <option value="out">出庫</option>
+          <option value="adjust">盤點調整</option>
+        </select>
+      </div>
+      <div style="flex:1;">
+        <label for="fKey">搜尋</label>
+        <input id="fKey" placeholder="料號、品名、單據、備註">
+      </div>
+      <div>
+        <button id="btnExport" class="secondary" type="button">匯出 CSV</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>時間</th>
+            <th>類型</th>
+            <th>產品</th>
+            <th class="num">變動</th>
+            <th class="num">前</th>
+            <th class="num">後</th>
+            <th>單據／備註</th>
+            <th>人員</th>
+          </tr>
+        </thead>
+        <tbody id="logBody"></tbody>
+      </table>
+    </div>
+    <div id="logMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, listData, addData, updateData,
+  showMsg, esc, errorText, fmtTime
+} from "./common.js";
+
+const $ = id => document.getElementById(id);
+const TYPE_MAP = { in: "入庫", out: "出庫", adjust: "盤點調整" };
+
+let products = [];
+let orders = [];
+let logs = [];
+
+function prodId(p) { return p.code || p.id; }
+function findProd(code) { return products.find(p => prodId(p) === code); }
+
+function calcNextStock(before, type, qty) {
+  if (type === "in") return { after: before + qty, delta: qty };
+  if (type === "out") return { after: before - qty, delta: -qty };
+  return { after: qty, delta: qty - before };
+}
+
+function renderProdSelect() {
+  const prev = $("mProd").value;
+  $("mProd").innerHTML =
+    '<option value="">請選擇料號</option>' +
+    products.map(p => {
+      const id = prodId(p);
+      return `<option value="${esc(id)}">${esc(id)}｜${esc(p.name || "")}（${Number(p.stock || 0).toLocaleString()}）</option>`;
+    }).join("");
+  if (prev) $("mProd").value = prev;
+}
+
+function renderPreview() {
+  const type = $("mType").value;
+  const p = findProd($("mProd").value);
+  const qty = Number($("mQty").value || 0);
+  $("mQtyLabel").textContent = type === "adjust" ? "盤點後實際庫存" : "異動數量";
+  if (!p) {
+    $("mPreview").textContent = "庫存預覽：請先選擇產品";
+    return;
+  }
+  const before = Number(p.stock || 0);
+  const { after, delta } = calcNextStock(before, type, qty);
+  const sign = delta > 0 ? `+${delta}` : String(delta);
+  $("mPreview").textContent = `庫存預覽：${before.toLocaleString()} → ${after.toLocaleString()} ${esc(p.unit || "個")}（變動 ${sign}）`;
+}
+
+function renderKpis() {
+  const low = products.filter(p => Number(p.stock || 0) < Number(p.safety || 0)).length;
+  const pendingShip = orders.filter(o => o.status !== "shipped" && !o.stockDeducted).length;
+  $("kProd").textContent = products.length;
+  $("kLow").textContent = low;
+  $("kShip").textContent = pendingShip;
+  $("kLog").textContent = logs.length;
+}
+
+function renderShipList() {
+  const rows = orders.filter(o => o.status !== "shipped" && !o.stockDeducted);
+  $("shipBody").innerHTML = rows.map(o => {
+    const id = o.code || o.id;
+    const p = findProd(o.productCode);
+    const stock = Number(p?.stock ?? 0);
+    const qty = Number(o.qty || 0);
+    const low = stock < qty;
+    return `<tr class="${low ? "low-row" : ""}">
+      <td>${esc(id)}</td>
+      <td>${esc(o.productCode || "")} ${esc(o.productName || "")}</td>
+      <td class="num">${qty.toLocaleString()}</td>
+      <td class="num">${stock.toLocaleString()}${low ? " ⚠" : ""}</td>
+      <td><button class="small" data-ship="${esc(id)}">出貨扣帳</button></td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="5">目前沒有待出貨扣帳訂單</td></tr>';
+
+  document.querySelectorAll("[data-ship]").forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.ship;
+      const o = orders.find(x => (x.code || x.id) === id);
+      if (!o || o.stockDeducted || o.status === "shipped") return;
+      const p = findProd(o.productCode);
+      if (!p) return showMsg("shipMsg", `找不到產品 ${o.productCode}`, "err");
+
+      const before = Number(p.stock || 0);
+      const qty = Number(o.qty || 0);
+      const after = before - qty;
+      if (after < 0 && !confirm(`訂單 ${id} 扣帳後庫存將為 ${after}，確定出貨？`)) return;
+
+      try {
+        await updateData("products", prodId(p), { stock: after });
+        await addData("stock_movements", {
+          type: "out",
+          productCode: prodId(p),
+          productName: p.name || "",
+          beforeStock: before,
+          afterStock: after,
+          delta: -qty,
+          refNo: id,
+          note: `訂單出貨扣帳 ${o.customerCode || ""}`.trim()
+        });
+        await updateData("orders", id, { status: "shipped", stockDeducted: true });
+        showMsg("shipMsg", `訂單 ${id} 已出貨扣帳（${before} → ${after}）`, "ok");
+        await loadDataAll();
+      } catch (err) {
+        showMsg("shipMsg", errorText(err), "err");
+      }
+    };
+  });
+}
+
+function getFilteredLogs() {
+  const fType = $("fType").value;
+  const fKey = $("fKey").value.trim().toLowerCase();
+  return logs.filter(m => {
+    const okType = !fType || m.type === fType;
+    const text = [m.productCode, m.productName, m.refNo, m.note, m.createdBy].join(" ").toLowerCase();
+    return okType && (!fKey || text.includes(fKey));
+  });
+}
+
+function renderLogs() {
+  const rows = getFilteredLogs();
+  $("logBody").innerHTML = rows.map(m => {
+    const t = m.type || "in";
+    const delta = Number(m.delta || 0);
+    const sign = delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString();
+    return `<tr>
+      <td>${esc(fmtTime(m.createdAt))}</td>
+      <td><span class="badge ${esc(t)}">${esc(TYPE_MAP[t] || t)}</span></td>
+      <td>${esc(m.productCode || "")} ${esc(m.productName || "")}</td>
+      <td class="num">${esc(sign)}</td>
+      <td class="num">${Number(m.beforeStock || 0).toLocaleString()}</td>
+      <td class="num">${Number(m.afterStock || 0).toLocaleString()}</td>
+      <td>${esc([m.refNo, m.note].filter(Boolean).join(" / "))}</td>
+      <td>${esc(m.createdBy || "")}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="8">尚無異動紀錄</td></tr>';
+}
+
+async function safeList(col, sortField) {
+  try { return await listData(col, sortField); }
+  catch { return await listData(col); }
+}
+
+async function loadDataAll() {
+  const results = await Promise.allSettled([
+    safeList("products", "code"),
+    safeList("orders", "code"),
+    safeList("stock_movements", "createdAt")
+  ]);
+
+  products = results[0].status === "fulfilled" ? results[0].value : [];
+  orders = results[1].status === "fulfilled" ? results[1].value : [];
+  const rawLogs = results[2].status === "fulfilled" ? results[2].value : [];
+  logs = rawLogs.slice().sort((a, b) => {
+    const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime() || 0;
+    const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime() || 0;
+    return tb - ta;
+  });
+
+  renderProdSelect();
+  renderPreview();
+  renderKpis();
+  renderShipList();
+  renderLogs();
+
+  const errs = results
+    .map((r, i) => r.status === "rejected" ? `${["products", "orders", "stock_movements"][i]}: ${errorText(r.reason)}` : "")
+    .filter(Boolean);
+  if (errs.length) showMsg("logMsg", `部分資料讀取失敗（${errs.join("；")}）`, "err");
+}
+
+$("mType").onchange = renderPreview;
+$("mProd").onchange = renderPreview;
+$("mQty").oninput = renderPreview;
+$("fType").onchange = renderLogs;
+$("fKey").oninput = renderLogs;
+
+$("mSubmit").onclick = async () => {
+  const type = $("mType").value;
+  const code = $("mProd").value;
+  const qty = Number($("mQty").value);
+  const refNo = $("mRef").value.trim();
+  const note = $("mNote").value.trim();
+
+  if (!code) return showMsg("mMsg", "請先選擇產品料號", "err");
+  if (Number.isNaN(qty) || qty < 0 || (type !== "adjust" && qty === 0)) {
+    return showMsg("mMsg", "請輸入有效的數量", "err");
+  }
+  const p = findProd(code);
+  if (!p) return showMsg("mMsg", "找不到該產品", "err");
+
+  const before = Number(p.stock || 0);
+  const { after, delta } = calcNextStock(before, type, qty);
+  if (after < 0 && !confirm(`此次異動會讓 ${code} 庫存變成 ${after}，確定繼續？`)) return;
+
+  try {
+    await updateData("products", prodId(p), { stock: after });
+    await addData("stock_movements", {
+      type,
+      productCode: prodId(p),
+      productName: p.name || "",
+      beforeStock: before,
+      afterStock: after,
+      delta,
+      refNo,
+      note
+    });
+    showMsg("mMsg", `已更新 ${code}：${before} → ${after}`, "ok");
+    $("mRef").value = "";
+    $("mNote").value = "";
+    $("mQty").value = 1;
+    await loadDataAll();
+  } catch (err) {
+    showMsg("mMsg", errorText(err), "err");
+  }
+};
+
+$("btnExport").onclick = () => {
+  const head = ["時間", "類型", "料號", "品名", "變動", "前", "後", "單據", "備註", "人員"];
+  const rows = getFilteredLogs().map(m => [
+    fmtTime(m.createdAt), TYPE_MAP[m.type] || m.type || "", m.productCode, m.productName,
+    m.delta, m.beforeStock, m.afterStock, m.refNo, m.note, m.createdBy
+  ]);
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `stock_movements_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+await requirePage({ roles: ["admin", "warehouse", "production"] });
+$("mDiag").textContent = "已連線至 common.js";
+await loadDataAll();
+</script>
+</body>
+</html>
