@@ -1,6 +1,37 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
+  <style>
+  #menuCards.quick-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  #menuCards.quick-links a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 15px 18px;
+    background: #fff;
+    border: 1.5px solid #c7d6d2;
+    border-left: 4px solid #0f5c5e;
+    border-radius: 12px;
+    color: #16202a;
+    text-decoration: none;
+    font-weight: 700;
+    box-shadow: 0 2px 8px rgba(20, 34, 51, 0.06);
+  }
+  #menuCards.quick-links a::after {
+    content: "→";
+    color: #0f5c5e;
+  }
+  #menuCards.quick-links a:hover {
+    background: #e8f5f2;
+    border-color: #0f5c5e;
+    transform: translateY(-2px);
+  }
+</style>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>首頁｜自行車零件廠 ERP</title>
