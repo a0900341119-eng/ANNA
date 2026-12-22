@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>接單管理｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .tools > div { min-width: 180px; }
+  .muted { color: #5B6475; font-size: 14px; }
+  td.num, th.num { text-align: right; }
+  .tag { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--mint); color: var(--teal); }
+  .tag.draft { background: #FEF3C7; color: #92400E; }
+  .tag.done { background: #E5E7EB; color: #374151; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="card">
+    <h2 id="formTitle">新增接單</h2>
+    <div class="row">
+      <div>
+        <label for="oCode">訂單編號 *</label>
+        <input id="oCode" placeholder="例如 ORD-20261222-01">
+      </div>
+      <div>
+        <label for="oCustomer">客戶 *</label>
+        <select id="oCustomer"></select>
+      </div>
+      <div>
+        <label for="oProduct">產品料號 *</label>
+        <select id="oProduct"></select>
+      </div>
+      <div>
+        <label for="oStatus">訂單狀態</label>
+        <select id="oStatus">
+          <option value="draft">草稿</option>
+          <option value="confirmed">已確認</option>
+          <option value="shipped">已出貨</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="oQty">數量 *</label>
+        <input id="oQty" type="number" min="1" step="1" value="1">
+      </div>
+      <div>
+        <label for="oPrice">單價（元）</label>
+        <input id="oPrice" type="number" min="0" step="1" value="0">
+      </div>
+      <div>
+        <label for="oDueDate">交期</label>
+        <input id="oDueDate" type="date">
+      </div>
+    </div>
+    <label for="oNote">備註</label>
+    <input id="oNote" placeholder="例如 指定包裝、分批交貨">
+    <p id="totalPreview" class="muted">訂單金額：0 元</p>
+    <button id="btnSave">儲存訂單</button>
+    <button id="btnCancel" class="secondary hidden" type="button">取消修改</button>
+    <div id="formMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>接單清單</h2>
+    <div class="tools">
+      <div>
+        <label for="qStatus">狀態篩選</label>
+        <select id="qStatus">
+          <option value="">全部</option>
+          <option value="draft">草稿</option>
+          <option value="confirmed">已確認</option>
+          <option value="shipped">已出貨</option>
+        </select>
+      </div>
+      <div style="flex:1">
+        <label for="qText">搜尋（單號、客戶、料號、品名）</label>
+        <input id="qText" placeholder="輸入關鍵字">
+      </div>
+    </div>
+    <p id="count" class="muted"></p>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>訂單編號</th><th>客戶</th><th>產品</th><th class="num">數量</th>
+        <th class="num">單價</th><th class="num">金額</th><th>交期</th>
+        <th>狀態</th><th>更新時間</th><th></th>
+      </tr></thead>
+      <tbody id="list"></tbody>
+    </table></div>
+    <div id="listMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, setData, listData, getData, updateData, deleteData,
+  showMsg, esc, errorText, hasRole, fmtTime
+} from "./common.js";
+
+await requirePage({ roles: ["admin", "sales"] });
+
+const STATUS_MAP = {
+  draft: { label: "草稿", cls: "draft" },
+  confirmed: { label: "已確認", cls: "" },
+  shipped: { label: "已出貨", cls: "done" }
+};
+
+const $ = id => document.getElementById(id);
+let customers = [];
+let products = [];
+let orders = [];
+let editingCode = null;
+
+function updateTotalPreview() {
+  const qty = Number($("oQty").value || 0);
+  const price = Number($("oPrice").value || 0);
+  $("totalPreview").textContent = `訂單金額：${Math.max(0, qty * price).toLocaleString()} 元`;
+}
+
+function fillSelects() {
+  $("oCustomer").innerHTML =
+    '<option value="">請選擇客戶</option>' +
+    customers.map(c => `<option value="${esc(c.code || c.id)}">${esc(c.code || c.id)}｜${esc(c.name || "")}</option>`).join("");
+
+  $("oProduct").innerHTML =
+    '<option value="">請選擇產品</option>' +
+    products.map(p => `<option value="${esc(p.code || p.id)}" data-price="${esc(p.price ?? 0)}">${esc(p.code || p.id)}｜${esc(p.name || "")}</option>`).join("");
+}
+
+function resetForm() {
+  editingCode = null;
+  $("formTitle").textContent = "新增接單";
+  $("btnSave").textContent = "儲存訂單";
+  $("btnCancel").classList.add("hidden");
+  $("oCode").disabled = false;
+  ["oCode", "oCustomer", "oProduct", "oDueDate", "oNote"].forEach(id => $(id).value = "");
+  $("oStatus").value = "draft";
+  $("oQty").value = 1;
+  $("oPrice").value = 0;
+  updateTotalPreview();
+}
+
+function startEdit(code) {
+  const o = orders.find(x => (x.code || x.id) === code);
+  if (!o) return;
+  editingCode = code;
+  $("formTitle").textContent = "修改接單：" + code;
+  $("btnSave").textContent = "儲存修改";
+  $("btnCancel").classList.remove("hidden");
+  $("oCode").value = code;
+  $("oCode").disabled = true;
+  $("oCustomer").value = o.customerCode || "";
+  $("oProduct").value = o.productCode || "";
+  $("oStatus").value = o.status || "draft";
+  $("oQty").value = o.qty ?? 1;
+  $("oPrice").value = o.unitPrice ?? 0;
+  $("oDueDate").value = o.dueDate || "";
+  $("oNote").value = o.note || "";
+  updateTotalPreview();
+  $("formMsg").className = "msg";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderList() {
+  const qStatus = $("qStatus").value;
+  const qText = $("qText").value.trim().toLowerCase();
+  const rows = orders.filter(o => {
+    const matchStatus = !qStatus || (o.status || "draft") === qStatus;
+    const hay = [o.code || o.id, o.customerCode, o.customerName, o.productCode, o.productName, o.note]
+      .join(" ").toLowerCase();
+    return matchStatus && (!qText || hay.includes(qText));
+  });
+
+  $("count").textContent = `共 ${rows.length} 筆`;
+  const canDelete = hasRole("admin");
+
+  $("list").innerHTML = rows.map(o => {
+    const code = o.code || o.id;
+    const st = STATUS_MAP[o.status] || STATUS_MAP.draft;
+    const total = Number(o.totalAmount ?? (Number(o.qty || 0) * Number(o.unitPrice || 0)));
+    return `<tr>
+      <td>${esc(code)}</td>
+      <td>${esc(o.customerCode ? `${o.customerCode} ${o.customerName || ""}` : (o.customerName || ""))}</td>
+      <td>${esc(o.productCode ? `${o.productCode} ${o.productName || ""}` : (o.productName || ""))}</td>
+      <td class="num">${Number(o.qty || 0).toLocaleString()}</td>
+      <td class="num">${Number(o.unitPrice || 0).toLocaleString()}</td>
+      <td class="num">${total.toLocaleString()}</td>
+      <td>${esc(o.dueDate || "")}</td>
+      <td><span class="tag ${st.cls}">${st.label}</span></td>
+      <td>${esc(fmtTime(o.updatedAt || o.createdAt))}</td>
+      <td><div class="actions">
+        <button class="small" data-edit="${esc(code)}">修改</button>
+        ${o.status !== "shipped" ? `<button class="small secondary" data-ship="${esc(code)}">標記出貨</button>` : ""}
+        ${canDelete ? `<button class="small danger" data-del="${esc(code)}">刪除</button>` : ""}
+      </div></td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="10">目前沒有接單資料</td></tr>';
+
+  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => startEdit(b.dataset.edit));
+  document.querySelectorAll("[data-ship]").forEach(b => {
+    b.onclick = async () => {
+      const code = b.dataset.ship;
+      if (!confirm(`確定將訂單 ${code} 標記為已出貨？`)) return;
+      try {
+        await updateData("orders", code, { status: "shipped" });
+        showMsg("listMsg", `已更新 ${code} 為已出貨`, "ok");
+        await loadOrders();
+      } catch (err) {
+        showMsg("listMsg", errorText(err), "err");
+      }
+    };
+  });
+  document.querySelectorAll("[data-del]").forEach(b => {
+    b.onclick = async () => {
+      const code = b.dataset.del;
+      if (!confirm(`確定要刪除訂單 ${code} 嗎？`)) return;
+      try {
+        await deleteData("orders", code);
+        showMsg("listMsg", `已刪除 ${code}`, "ok");
+        if (editingCode === code) resetForm();
+        await loadOrders();
+      } catch (err) {
+        showMsg("listMsg", errorText(err), "err");
+      }
+    };
+  });
+}
+
+async function loadOrders() {
+  try {
+    orders = await listData("orders", "code");
+    renderList();
+  } catch (err) {
+    showMsg("listMsg", errorText(err), "err");
+  }
+}
+
+$("oProduct").onchange = () => {
+  const opt = $("oProduct").selectedOptions[0];
+  const price = Number(opt?.dataset?.price || 0);
+  if (price > 0 && Number($("oPrice").value || 0) === 0) {
+    $("oPrice").value = price;
+    updateTotalPreview();
+  }
+};
+["oQty", "oPrice"].forEach(id => $(id).oninput = updateTotalPreview);
+$("btnCancel").onclick = () => { resetForm(); $("formMsg").className = "msg"; };
+$("qStatus").onchange = renderList;
+$("qText").oninput = renderList;
+
+$("btnSave").onclick = async () => {
+  const code = $("oCode").value.trim().toUpperCase();
+  const customerCode = $("oCustomer").value;
+  const productCode = $("oProduct").value;
+  const qty = Number($("oQty").value || 0);
+  const unitPrice = Number($("oPrice").value || 0);
+  const status = $("oStatus").value;
+  const dueDate = $("oDueDate").value;
+  const note = $("oNote").value.trim();
+
+  if (!code || !customerCode || !productCode) {
+    return showMsg("formMsg", "訂單編號、客戶與產品料號為必填", "err");
+  }
+  if (!/^[A-Z0-9-]+$/.test(code)) {
+    return showMsg("formMsg", "訂單編號只能用英文、數字與「-」", "err");
+  }
+  if (qty <= 0 || Number.isNaN(qty) || unitPrice < 0 || Number.isNaN(unitPrice)) {
+    return showMsg("formMsg", "數量需大於 0，單價不可為負數", "err");
+  }
+
+  const cust = customers.find(c => (c.code || c.id) === customerCode);
+  const prod = products.find(p => (p.code || p.id) === productCode);
+
+  try {
+    if (!editingCode && await getData("orders", code)) {
+      return showMsg("formMsg", `訂單編號 ${code} 已存在，請改用「修改」`, "err");
+    }
+    await setData("orders", code, {
+      code,
+      customerCode,
+      customerName: cust?.name || "",
+      productCode,
+      productName: prod?.name || "",
+      qty,
+      unitPrice,
+      totalAmount: qty * unitPrice,
+      status,
+      dueDate,
+      note
+    });
+    showMsg("formMsg", (editingCode ? "已修改訂單 " : "已新增訂單 ") + code, "ok");
+    resetForm();
+    await loadOrders();
+  } catch (err) {
+    showMsg("formMsg", errorText(err), "err");
+  }
+};
+
+try {
+  [customers, products] = await Promise.all([
+    listData("customers", "code"),
+    listData("products", "code")
+  ]);
+  fillSelects();
+} catch (err) {
+  showMsg("formMsg", "載入客戶或產品主檔失敗：" + errorText(err), "err");
+}
+
+updateTotalPreview();
+await loadOrders();
+</script>
+</body>
+</html>
