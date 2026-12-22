@@ -34,7 +34,7 @@ export const PAGES = [
   { file: "orders.html",    label: "接單",     roles: ["admin", "sales"] },
   { file: "members.html",   label: "會員管理", roles: ["admin"] }
 ];
-```[cite: 1]
+
 
 export let currentUser = null;      // Firebase 登入的使用者
 export let currentProfile = null;   // users 集合裡的資料：{ name, email, role, status }
