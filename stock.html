@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>庫存異動｜自行車零件廠 ERP</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .sum { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .sum .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .sum .kpi b { display: block; font-size: 24px; color: var(--teal); margin-top: 4px; }
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .tools > div { min-width: 180px; }
+  .muted { color: #5B6475; font-size: 14px; }
+  td.num, th.num { text-align: right; }
+  .tag { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--mint); color: var(--teal); }
+  .tag.out { background: #FEE2E2; color: #991B1B; }
+  .tag.adj { background: #FEF3C7; color: #92400E; }
+  tr.low td { background: var(--warnbg); }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <div class="sum">
+    <div class="kpi">產品總數<b id="kpiProducts">0</b></div>
+    <div class="kpi">低於安全庫存<b id="kpiLow" style="color:var(--warn)">0</b></div>
+    <div class="kpi">待出貨訂單<b id="kpiPendingOrders">0</b></div>
+    <div class="kpi">異動紀錄筆數<b id="kpiLogs">0</b></div>
+  </div>
+
+  <section class="card">
+    <h2>新增庫存異動</h2>
+    <div class="row">
+      <div>
+        <label for="mType">異動類型 *</label>
+        <select id="mType">
+          <option value="in">進貨入庫（+）</option>
+          <option value="out">領料／出貨出庫（-）</option>
+          <option value="adjust">盤點調整（直接設定新庫存）</option>
+        </select>
+      </div>
+      <div>
+        <label for="mProduct">產品料號 *</label>
+        <select id="mProduct"></select>
+      </div>
+      <div>
+        <label id="lblQty" for="mQty">異動數量 *</label>
+        <input id="mQty" type="number" min="0" step="1" value="1">
+      </div>
+      <div>
+        <label for="mRef">單據／來源參考</label>
+        <input id="mRef" placeholder="例如 PO-20261222-01 或 盤點單">
+      </div>
+    </div>
+    <label for="mNote">異動原因／備註</label>
+    <input id="mNote" placeholder="例如 供應商交貨、產線領料、期末盤點">
+    <p id="stockPreview" class="muted">目前庫存：— → 預估庫存：—</p>
+    <button id="btnSaveMove">執行異動並更新庫存</button>
+    <div id="moveMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>已確認訂單出貨連動（防重複扣帳）</h2>
+    <p class="muted">只列出尚未完成出貨扣帳的訂單（草稿／已確認）；按下「出貨並扣庫存」會扣減 <code>products.stock</code>、寫入 <code>stock_movements</code>，並將訂單標記為 <code>shipped</code> 與 <code>stockDeducted: true</code>。</p>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>訂單編號</th><th>客戶</th><th>產品</th><th class="num">訂單數量</th>
+        <th class="num">現有庫存</th><th>交期</th><th>狀態</th><th></th>
+      </tr></thead>
+      <tbody id="orderList"></tbody>
+    </table></div>
+    <div id="orderMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>庫存異動明細</h2>
+    <div class="tools">
+      <div>
+        <label for="qType">類型篩選</label>
+        <select id="qType">
+          <option value="">全部</option>
+          <option value="in">入庫</option>
+          <option value="out">出庫</option>
+          <option value="adjust">盤點調整</option>
+        </select>
+      </div>
+      <div style="flex:1">
+        <label for="qText">搜尋（料號、品名、單據、備註）</label>
+        <input id="qText" placeholder="輸入關鍵字">
+      </div>
+      <div><button id="btnCsv" class="secondary" type="button">匯出 CSV</button></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>時間</th><th>類型</th><th>產品</th><th class="num">變動量</th>
+        <th class="num">異動前</th><th class="num">異動後</th><th>單據／備註</th><th>操作者</th>
+      </tr></thead>
+      <tbody id="logList"></tbody>
+    </table></div>
+    <div id="logMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, addData, listData, updateData,
+  showMsg, esc, errorText, fmtTime
+} from "./common.js";
+
+await requirePage({ roles: ["admin", "warehouse", "production"] });
+
+const TYPE_INFO = {
+  in:     { label: "入庫",     cls: "" },
+  out:    { label: "出庫",     cls: "out" },
+  adjust: { label: "盤點調整", cls: "adj" }
+};
+
+const $ = id => document.getElementById(id);
+let products = [];
+let orders = [];
+let movements = [];
+
+function prodCode(p) { return p.code || p.id; }
+function findProduct(code) { return products.find(p => prodCode(p) === code); }
+
+function fillProductSelect() {
+  const cur = $("mProduct").value;
+  $("mProduct").innerHTML =
+    '<option value="">請選擇產品</option>' +
+    products.map(p => {
+      const code = prodCode(p);
+      return `<option value="${esc(code)}">${esc(code)}｜${esc(p.name || "")}（庫存 ${Number(p.stock || 0).toLocaleString()}）</option>`;
+    }).join("");
+  if (cur) $("mProduct").value = cur;
+}
+
+function updatePreview() {
+  const type = $("mType").value;
+  const p = findProduct($("mProduct").value);
+  const qty = Number($("mQty").value || 0);
+  $("lblQty").textContent = type === "adjust" ? "盤點後實際庫存 *" : "異動數量 *";
+  if (!p) {
+    $("stockPreview").textContent = "目前庫存：— → 預估庫存：—";
+    return;
+  }
+  const before = Number(p.stock || 0);
+  let after = before;
+  if (type === "in") after = before + qty;
+  else if (type === "out") after = before - qty;
+  else if (type === "adjust") after = qty;
+  $("stockPreview").textContent = `目前庫存：${before.toLocaleString()} ${p.unit || "個"} → 預估庫存：${after.toLocaleString()} ${p.unit || "個"}`;
+}
+
+function renderKpis() {
+  const lowCount = products.filter(p => Number(p.stock || 0) < Number(p.safety || 0)).length;
+  const pendingOrders = orders.filter(o => o.status !== "shipped" && !o.stockDeducted).length;
+  $("kpiProducts").textContent = products.length;
+  $("kpiLow").textContent = lowCount;
+  $("kpiPendingOrders").textContent = pendingOrders;
+  $("kpiLogs").textContent = movements.length;
+}
+
+function renderOrders() {
+  const pending = orders.filter(o => o.status !== "shipped" && !o.stockDeducted);
+  $("orderList").innerHTML = pending.map(o => {
+    const code = o.code || o.id;
+    const p = findProduct(o.productCode);
+    const stock = Number(p?.stock ?? 0);
+    const qty = Number(o.qty || 0);
+    const low = stock < qty;
+    return `<tr class="${low ? "low" : ""}">
+      <td>${esc(code)}</td>
+      <td>${esc(o.customerCode ? `${o.customerCode} ${o.customerName || ""}` : (o.customerName || ""))}</td>
+      <td>${esc(o.productCode ? `${o.productCode} ${o.productName || ""}` : (o.productName || ""))}</td>
+      <td class="num">${qty.toLocaleString()}</td>
+      <td class="num">${stock.toLocaleString()}${low ? " ⚠" : ""}</td>
+      <td>${esc(o.dueDate || "")}</td>
+      <td>${esc(o.status || "draft")}</td>
+      <td><div class="actions">
+        <button class="small" data-ship-deduct="${esc(code)}">出貨並扣庫存</button>
+      </div></td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="8">目前沒有待出貨扣帳的訂單</td></tr>';
+
+  document.querySelectorAll("[data-ship-deduct]").forEach(btn => {
+    btn.onclick = async () => {
+      const code = btn.dataset.shipDeduct;
+      const o = orders.find(x => (x.code || x.id) === code);
+      if (!o || o.stockDeducted || o.status === "shipped") return;
+      const p = findProduct(o.productCode);
+      if (!p) {
+        return showMsg("orderMsg", `找不到產品料號 ${o.productCode}，無法扣庫存`, "err");
+      }
+      const before = Number(p.stock || 0);
+      const qty = Number(o.qty || 0);
+      const after = before - qty;
+      if (after < 0 && !confirm(`訂單 ${code} 扣庫存後將變成負數（${after}），確定仍要出貨嗎？`)) return;
+
+      try {
+        await updateData("products", prodCode(p), { stock: after });
+        await addData("stock_movements", {
+          type: "out",
+          productCode: prodCode(p),
+          productName: p.name || "",
+          beforeStock: before,
+          afterStock: after,
+          delta: -qty,
+          refNo: code,
+          note: `訂單出貨扣帳（客戶：${o.customerCode || ""}）`
+        });
+        await updateData("orders", code, {
+          status: "shipped",
+          stockDeducted: true
+        });
+        showMsg("orderMsg", `訂單 ${code} 已出貨並扣減 ${prodCode(p)} 庫存 ${qty}（${before} → ${after}）`, "ok");
+        await refreshAll();
+      } catch (err) {
+        showMsg("orderMsg", errorText(err), "err");
+      }
+    };
+  });
+}
+
+function renderLogs() {
+  const qType = $("qType").value;
+  const qText = $("qText").value.trim().toLowerCase();
+  const rows = movements.filter(m => {
+    const okType = !qType || m.type === qType;
+    const hay = [m.productCode, m.productName, m.refNo, m.note, m.createdBy].join(" ").toLowerCase();
+    return okType && (!qText || hay.includes(qText));
+  });
+
+  $("logList").innerHTML = rows.map(m => {
+    const info = TYPE_INFO[m.type] || { label: m.type || "異動", cls: "" };
+    const delta = Number(m.delta || 0);
+    const sign = delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString();
+    return `<tr>
+      <td>${esc(fmtTime(m.createdAt))}</td>
+      <td><span class="tag ${info.cls}">${info.label}</span></td>
+      <td>${esc(m.productCode)} ${esc(m.productName || "")}</td>
+      <td class="num">${esc(sign)}</td>
+      <td class="num">${Number(m.beforeStock || 0).toLocaleString()}</td>
+      <td class="num">${Number(m.afterStock || 0).toLocaleString()}</td>
+      <td>${esc([m.refNo, m.note].filter(Boolean).join("｜"))}</td>
+      <td>${esc(m.createdBy || "")}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="8">目前沒有異動紀錄</td></tr>';
+}
+
+async function refreshAll() {
+  try {
+    const [pRows, oRows, mRows] = await Promise.all([
+      listData("products", "code"),
+      listData("orders", "code"),
+      listData("stock_movements", "createdAt")
+    ]);
+    products = pRows;
+    orders = oRows;
+    movements = mRows.slice().reverse();
+    fillProductSelect();
+    updatePreview();
+    renderKpis();
+    renderOrders();
+    renderLogs();
+  } catch (err) {
+    showMsg("logMsg", errorText(err), "err");
+  }
+}
+
+$("mType").onchange = updatePreview;
+$("mProduct").onchange = updatePreview;
+$("mQty").oninput = updatePreview;
+$("qType").onchange = renderLogs;
+$("qText").oninput = renderLogs;
+
+$("btnSaveMove").onclick = async () => {
+  const type = $("mType").value;
+  const code = $("mProduct").value;
+  const qty = Number($("mQty").value);
+  const refNo = $("mRef").value.trim();
+  const note = $("mNote").value.trim();
+
+  if (!code) return showMsg("moveMsg", "請先選擇產品料號", "err");
+  if (Number.isNaN(qty) || qty < 0 || (type !== "adjust" && qty === 0)) {
+    return showMsg("moveMsg", "請輸入有效的數量", "err");
+  }
+  const p = findProduct(code);
+  if (!p) return showMsg("moveMsg", "找不到該產品", "err");
+
+  const before = Number(p.stock || 0);
+  let after = before;
+  let delta = 0;
+  if (type === "in") { delta = qty; after = before + qty; }
+  else if (type === "out") { delta = -qty; after = before - qty; }
+  else { after = qty; delta = after - before; }
+
+  if (after < 0 && !confirm(`此次異動會讓 ${code} 庫存變成 ${after}，確定要繼續嗎？`)) return;
+
+  try {
+    await updateData("products", prodCode(p), { stock: after });
+    await addData("stock_movements", {
+      type,
+      productCode: prodCode(p),
+      productName: p.name || "",
+      beforeStock: before,
+      afterStock: after,
+      delta,
+      refNo,
+      note
+    });
+    showMsg("moveMsg", `已更新 ${code} 庫存：${before} → ${after}`, "ok");
+    $("mRef").value = "";
+    $("mNote").value = "";
+    $("mQty").value = 1;
+    await refreshAll();
+  } catch (err) {
+    showMsg("moveMsg", errorText(err), "err");
+  }
+};
+
+$("btnCsv").onclick = () => {
+  const head = ["時間", "類型", "料號", "品名", "變動量", "異動前", "異動後", "單據", "備註", "操作者"];
+  const rows = movements.map(m => [
+    fmtTime(m.createdAt),
+    (TYPE_INFO[m.type]?.label || m.type || ""),
+    m.productCode,
+    m.productName,
+    m.delta,
+    m.beforeStock,
+    m.afterStock,
+    m.refNo,
+    m.note,
+    m.createdBy
+  ]);
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("
+");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `庫存異動明細_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+await refreshAll();
+</script>
+</body>
+</html>
