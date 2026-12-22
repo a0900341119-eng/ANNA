@@ -28,15 +28,20 @@ export const STATUS = { pending: "待審核", active: "啟用", disabled: "停�
 //   file：檔名   label：選單文字   roles：哪些角色看得到（null = 所有已核准的人）
 // ---------------------------------------------------------------
 export const PAGES = [
-  { file: "home.html",      label: "首頁",     roles: null },
-  { file: "customers.html", label: "客戶主檔", roles: null },
-  { file: "products.html",  label: "產品主檔", roles: ["admin", "production"] },
-  { file: "order.html",    label: "接單",     roles: ["admin", "sales"] },
-  { file: "bom.html", label: "BOM 清單", roles: ["admin", "production"] },
-  { file: "stock.html", label: "庫存異動", roles: ["admin", "warehouse", "production"] },
-  { file: "low_stock.html",  label: "補貨看板", roles: ["admin", "warehouse", "production"] },
+  // 入口
+  { file: "home.html",       label: "首頁",     roles: null },
+  // 主檔
+  { file: "customers.html",  label: "客戶主檔", roles: null },
+  { file: "products.html",   label: "產品主檔", roles: ["admin", "production"] },
+  // 產銷與物料
+  { file: "order.html",     label: "接單管理", roles: ["admin", "sales"] },
+  { file: "bom.html",        label: "BOM 清單", roles: ["admin", "production"] },
+  // 庫存與補貨
+  { file: "stock.html",      label: "庫存異動", roles: ["admin", "warehouse", "production"] },
+  { file: "low_stock.html",   label: "補貨看板", roles: ["admin", "warehouse", "production"] },
+  // 系統與稽核
   { file: "audit_logs.html", label: "操作稽核", roles: ["admin"] },
-  { file: "members.html",   label: "會員管理", roles: ["admin"] },
+  { file: "members.html",    label: "會員管理", roles: ["admin"] },
 ];
 
 
